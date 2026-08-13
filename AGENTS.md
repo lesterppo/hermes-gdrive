@@ -22,7 +22,11 @@ gdrive <command> [args]    # after install.sh; python3 gdrive.py works too
 ## Key rules for agents
 
 1. **Auth first.** If `gdrive about` returns `{"e":"No OAuth token..."}`, the
-   user must run `gdrive auth` once (browser approval). Check `auth status`.
+   user must run `gdrive auth` once (browser approval). Check `auth status`
+   first — it may already work via gcloud ADC (`"src":"gcloud_adc"`, app-scoped:
+   only files the app creates are visible; `emptytrash` fails with a scope
+   error). Desktop OAuth client (`"src":"oauth"`) unlocks full Drive +
+   `emptytrash`.
 2. **IDs or paths.** Every parent/folder argument accepts either a file ID or a
    path like `Reports/Q4` (`find` resolves it). Paths are relative to My Drive.
 3. **Trash is the default delete.** Only use `--permanent` when the user
@@ -37,6 +41,8 @@ gdrive <command> [args]    # after install.sh; python3 gdrive.py works too
    `{"f": ...}` — read the file, don't echo it.
 7. **mime shortcuts**: `--mime folder|doc|sheet|slide` or full mimeType string.
    `--order name` / `--order "modifiedTime desc"` (repeatable).
+8. **Validation runs before auth** — a typo in `--order`/`--mime` fails fast
+   with a clear message, not an auth error.
 
 ## Code layout
 
@@ -46,6 +52,21 @@ gdrive <command> [args]    # after install.sh; python3 gdrive.py works too
   - `GDRIVE_TOKEN` — token path (default `~/.hermes/google_token.json`)
   - `GDRIVE_SECRET` — client secret path (default `~/.hermes/google_client_secret.json`)
   - `GDRIVE_OUT` — pointer output dir (default `~/.hermes/gdrive_output/`)
+  - `GDRIVE_ADC` — gcloud ADC path (default `~/.config/gcloud/application_default_credentials.json`)
+  - `GDRIVE_QUOTA_PROJECT` — GCP project for quota (auto-discovered if unset)
+
+## Auth flow (for agents to diagnose)
+
+```
+gdrive auth status
+  -> {"ok":true,"auth":true,"src":"oauth","email":"..."}       # full Drive
+  -> {"ok":true,"auth":true,"src":"gcloud_adc","email":"..."}  # app-scoped
+  -> {"ok":false,"auth":false,"m":"not authenticated"}          # needs setup
+```
+If `src:gcloud_adc`: only app-created files visible; `emptytrash` returns
+"insufficient authentication scopes" (expected — needs `drive` scope). To
+upgrade: Desktop OAuth client → `~/.hermes/google_client_secret.json` →
+`gdrive auth` (prints URL; user approves; paste redirect URL back).
 
 ## Testing
 

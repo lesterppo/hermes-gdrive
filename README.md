@@ -1,8 +1,18 @@
-# gdrive — AI-agent-native Google Drive CLI
+<div align="center">
 
-Token-efficient, full-operation Google Drive CLI for AI agents. Compact JSON
-on stdout, full payloads on disk, structured errors. No MCP, no browser
-automation, no API-key juggling — one OAuth token, 26 commands.
+# 📁 gdrive — AI-agent-native Google Drive CLI
+
+**Full-operation Google Drive for AI agents.** 26 commands, token-efficient JSON, no MCP, no browser.
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B-blue.svg)](gdrive.py)
+[![Drive API v3](https://img.shields.io/badge/Google%20Drive%20API-v3-green.svg)](https://developers.google.com/drive/api/guides/about-sdk)
+[![Hermes Agent](https://img.shields.io/badge/Hermes%20Agent-ready-purple.svg)](https://hermes-agent.nousresearch.com)
+[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](https://github.com/lesterppo/hermes-gdrive/pulls)
+
+</div>
+
+---
 
 ## Why
 
@@ -15,6 +25,21 @@ AI agents (and humans) need a Drive CLI that:
   download/export, move/copy/rename, trash/restore, share/permissions,
   revisions, star, paths, tree, quota
 
+Zero MCP overhead. Zero browser automation. One OAuth token, one file,
+26 commands.
+
+## Features
+
+- ✅ **26 commands** — everything from `about` to `emptytrash`
+- ✅ **Agent-native output** — compact JSON, pointer files, structured errors
+- ✅ **Dual auth** — Desktop OAuth client (full Drive) *or* gcloud ADC
+  (out-of-the-box, app-scoped)
+- ✅ **Resumable uploads** >8MB with chunked download
+- ✅ **Server-side import** — docx→Doc, csv→Sheet, pptx→Slides
+- ✅ **Google-native export** — Doc→PDF/DOCX, Sheet→XLSX/CSV, Slides→PPTX/PDF
+- ✅ **Paths or IDs** — `--parent "Reports/Q4"` works like `--parent <id>`
+- ✅ **Live-tested** end-to-end (26/26 ops) against real Drive
+
 ## Install
 
 ```bash
@@ -23,25 +48,21 @@ gdrive auth              # one-time OAuth (PKCE, drive scope)
 gdrive about             # verify
 ```
 
-Auth needs an OAuth client (one-time, ~5 min):
+### Auth — two ways
+
+**Option A (full Drive, recommended):** Desktop OAuth client (~5 min)
 1. https://console.cloud.google.com/apis/credentials
    → Create Credentials → OAuth 2.0 Client ID → **Desktop app**
-2. Save the downloaded JSON to `~/.hermes/google_client_secret.json`
+2. Save the JSON to `~/.hermes/google_client_secret.json`
    (or `export GDRIVE_SECRET=/path/to/client_secret_....json`)
-3. `gdrive auth` prints a URL — open it, approve, paste back the redirect URL.
+3. `gdrive auth` prints a URL — open, approve, paste back the redirect URL.
 
-**No client secret?** If you have gcloud Application Default Credentials
-(`~/.config/gcloud/application_default_credentials.json`), `gdrive` uses them
-automatically with `drive.file` scope — full operation on files the app
-creates (upload/import/export/share/trash), out of the box. Quota project is
-auto-discovered (or set `GDRIVE_QUOTA_PROJECT`). `gdrive auth status` reports
-`"src":"oauth"` or `"src":"gcloud_adc"` so you always know which path is live.
-For full Drive (every file + emptytrash), do the OAuth client setup above.
-
-Token is stored at `~/.hermes/google_token.json` (shared with the Hermes
-google-workspace skill) and auto-refreshes. Override with `GDRIVE_TOKEN` /
-`GDRIVE_SECRET` env vars. Output dir for pointers: `~/.hermes/gdrive_output/`
-(override `GDRIVE_OUT`).
+**Option B (zero setup, app-scoped):** if you have gcloud Application Default
+Credentials (`~/.config/gcloud/application_default_credentials.json`), `gdrive`
+uses them automatically with `drive.file` scope — full operation on files the
+app creates, no client secret needed. Quota project auto-discovered (or
+`GDRIVE_QUOTA_PROJECT`). `gdrive auth status` reports `"src":"oauth"` or
+`"src":"gcloud_adc"` so you always know which path is live.
 
 ## Commands
 
@@ -108,12 +129,32 @@ gdrive rm "$TMP_ID"                            # trash
 gdrive emptytrash
 ```
 
+## For AI agents
+
+Read [`AGENTS.md`](AGENTS.md) first — it is written for LLM agents operating
+this tool: stdout is always JSON, parent args accept ids or paths, trash is
+the default delete, confirm before share/permanent ops, parse the pointer
+file for large listings. The Hermes Agent native tool wrapper (toolset
+`gdrive`) shells out to this CLI with the same 25 actions.
+
 ## Notes / limitations
 
-- `--permanent` deletes are irreversible — prefer plain `rm` (trash) unless
-  certain.
+- `--permanent` deletes are irreversible — prefer plain `rm` (trash).
 - Search uses `fullText contains` (matches name + indexed content).
 - Import conversion happens server-side; export formats depend on the source
   type (see `export --help`).
 - Shared-drive items need the file to be in a shared drive the token's owner
   has access to (`supportsAllDrives=True` is set on mutations).
+- gcloud ADC auth is app-scoped: only files the app creates are visible, and
+  `emptytrash` needs the full `drive` scope (Desktop OAuth client).
+
+## Related
+
+- [hermes-gem-cli](https://github.com/lesterppo/hermes-gem-cli) — Gemini Gems CLI
+- [hermes-yahoo-finance](https://github.com/lesterppo/hermes-yahoo-finance) — market data
+- [hermes-statistical-tools](https://github.com/lesterppo/hermes-statistical-tools) — stats
+- [hermes-colab-cli](https://github.com/lesterppo/hermes-colab-cli) — Colab VMs
+
+## License
+
+MIT
