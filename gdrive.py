@@ -77,6 +77,14 @@ SECRET_PATH = Path(os.environ.get("GDRIVE_SECRET", DEFAULT_HERMES / "google_clie
 OUT_DIR = Path(os.environ.get("GDRIVE_OUT", DEFAULT_HERMES / "gdrive_output"))
 
 SCOPE_DRIVE = "https://www.googleapis.com/auth/drive"
+SCOPE_DRIVE_FILE = "https://www.googleapis.com/auth/drive.file"
+
+# gcloud ADC path — used when no OAuth token/client secret exists yet.
+# The gcloud CLI OAuth client whitelists drive.file (app-scoped: files the
+# app creates), which enables out-of-the-box operation on any gcloud
+# authenticated machine. Full-drive scope requires the Desktop OAuth client.
+ADC_PATH = Path(os.environ.get("GDRIVE_ADC", Path.home() / ".config/gcloud/application_default_credentials.json"))
+QUOTA_PROJECT = os.environ.get("GDRIVE_QUOTA_PROJECT", "")
 
 # MIME helpers
 MIME_FOLDER = "application/vnd.google-apps.folder"
@@ -197,15 +205,14 @@ def load_secret():
 
 
 def get_credentials():
-    """Load token, refresh if needed. Returns google.oauth2.credentials.Credentials."""
+    """Load token, refresh if needed. Falls back to gcloud ADC (drive.file)
+    when no OAuth token exists yet. Returns google.oauth2.credentials.Credentials."""
     from google.oauth2.credentials import Credentials
     from google.auth.transport.requests import Request
 
     if not TOKEN_PATH.exists():
-        fail(
-            f"No OAuth token at {TOKEN_PATH}. Run `gdrive auth` first "
-            "(one-time browser approval)."
-        )
+        return _adc_credentials()
+
     try:
         creds = Credentials.from_authorized_user_file(str(TOKEN_PATH))
     except Exception as e:
@@ -220,6 +227,88 @@ def get_credentials():
     elif creds and not creds.valid:
         fail("Token is invalid. Run `gdrive auth` again.")
     return creds
+
+
+def _adc_credentials():
+    """gcloud Application Default Credentials -> Drive credentials.
+
+    Uses drive.file scope (whitelisted for the gcloud OAuth client): full
+    operation on files the app creates. Returns None-friendly fail JSON if
+    no ADC found.
+    """
+    from google.oauth2.credentials import Credentials
+    from google.auth.transport.requests import Request
+
+    if not ADC_PATH.exists():
+        fail(
+            f"No OAuth token at {TOKEN_PATH} and no gcloud ADC at {ADC_PATH}. "
+            "Run `gdrive auth` (one-time browser approval) or `gcloud auth application-default login`."
+        )
+    try:
+        data = json.loads(ADC_PATH.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        fail(f"gcloud ADC file {ADC_PATH} is not valid JSON.")
+    if data.get("type") != "authorized_user":
+        fail(f"gcloud ADC at {ADC_PATH} is type '{data.get('type')}' — only 'authorized_user' ADC is supported. Use `gdrive auth` for the OAuth flow.")
+    quota_project = QUOTA_PROJECT
+    if not quota_project:
+        # Best-effort: discover the user's first GCP project for quota.
+        try:
+            quota_project = _discover_quota_project()
+        except Exception:
+            quota_project = ""
+    try:
+        kwargs = {}
+        if quota_project:
+            kwargs["quota_project_id"] = quota_project
+        creds = Credentials(
+            token=None,
+            refresh_token=data.get("refresh_token"),
+            token_uri=data.get("token_uri", "https://oauth2.googleapis.com/token"),
+            client_id=data.get("client_id"),
+            client_secret=data.get("client_secret"),
+            scopes=[SCOPE_DRIVE_FILE],
+            **kwargs,
+        )
+        creds.refresh(Request())
+    except Exception as e:
+        fail(f"gcloud ADC refresh failed ({e}). Run `gdrive auth` or `gcloud auth application-default login`.")
+    return creds
+
+
+def _discover_quota_project():
+    """Return the user's first GCP project id (for x-goog-user-project).
+
+    Uses the ADC itself to list projects via cloudresourcemanager. Returns ''
+    when none found; never raises.
+    """
+    import urllib.request
+    import urllib.parse
+
+    try:
+        data = json.loads(ADC_PATH.read_text(encoding="utf-8"))
+    except Exception:
+        return ""
+    from google.oauth2.credentials import Credentials
+    from google.auth.transport.requests import Request
+
+    try:
+        creds = Credentials.from_authorized_user_info(
+            data, scopes=["https://www.googleapis.com/auth/cloud-platform"]
+        )
+        creds.refresh(Request())
+        req = urllib.request.Request(
+            "https://cloudresourcemanager.googleapis.com/v1/projects",
+            headers={"Authorization": "Bearer " + creds.token},
+        )
+        resp = json.loads(urllib.request.urlopen(req, timeout=15).read())
+        projects = resp.get("projects") or []
+        for p in projects:
+            if p.get("lifecycleState") == "ACTIVE":
+                return p["projectId"]
+    except Exception:
+        return ""
+    return ""
 
 
 def _save_token(creds):
@@ -249,15 +338,17 @@ def cmd_auth(args):
     secret = load_secret() if SECRET_PATH.exists() else None
 
     if args.action == "status":
-        if not TOKEN_PATH.exists():
+        if not TOKEN_PATH.exists() and not ADC_PATH.exists():
             out({"ok": False, "auth": False, "m": "not authenticated"})
             return
         try:
             creds = get_credentials()
             about = _service().about().get(fields="user(emailAddress,displayName)").execute()
+            src = "oauth" if TOKEN_PATH.exists() else "gcloud_adc"
             out({
                 "ok": True,
                 "auth": True,
+                "src": src,
                 "email": about.get("user", {}).get("emailAddress", "?"),
                 "name": about.get("user", {}).get("displayName", "?"),
             })
@@ -466,7 +557,7 @@ def cmd_list(args):
 
 def cmd_search(args):
     # alias for list with query
-    args.query = " ".join(args.terms) if not args.query else args.query
+    args.query = " ".join(args.terms)
     cmd_list(args)
 
 
@@ -572,13 +663,25 @@ def cmd_upload(args):
     media = MediaFileUpload(str(path), mimetype=mime, resumable=size > 8 * 1024 * 1024, chunksize=8 * 1024 * 1024)
     body = {"name": name, "mimeType": mime, "parents": [parent]} if parent and parent != "root" else {"name": name, "mimeType": mime}
     request = svc.files().create(body=body, media_body=media, fields=_FIELDS, supportsAllDrives=True)
-    f = _execute_upload(request)
+    f = _execute_upload(request, media)
     out({"ok": True, **_file(f)})
 
 
-def _execute_upload(request):
+def _execute_upload(request, media=None):
     from googleapiclient.errors import HttpError
 
+    # Non-resumable (small) uploads respond to execute(), not next_chunk().
+    is_resumable = False
+    if media is not None:
+        r = getattr(media, "resumable", None)
+        is_resumable = bool(r()) if callable(r) else bool(r)
+    if not is_resumable:
+        try:
+            return request.execute()
+        except HttpError as e:
+            fail(f"upload failed: {_apierr(e)}")
+        except Exception as e:
+            fail(f"upload error: {e}")
     resp = None
     while resp is None:
         try:
@@ -616,7 +719,7 @@ def cmd_import(args):
     if parent and parent != "root":
         body["parents"] = [parent]
     request = svc.files().create(body=body, media_body=media, fields=_FIELDS, supportsAllDrives=True)
-    f = _execute_upload(request)
+    f = _execute_upload(request, media)
     out({"ok": True, "conv": target, **_file(f)})
 
 
