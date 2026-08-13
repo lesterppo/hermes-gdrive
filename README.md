@@ -30,6 +30,14 @@ Auth needs an OAuth client (one-time, ~5 min):
    (or `export GDRIVE_SECRET=/path/to/client_secret_....json`)
 3. `gdrive auth` prints a URL — open it, approve, paste back the redirect URL.
 
+**No client secret?** If you have gcloud Application Default Credentials
+(`~/.config/gcloud/application_default_credentials.json`), `gdrive` uses them
+automatically with `drive.file` scope — full operation on files the app
+creates (upload/import/export/share/trash), out of the box. Quota project is
+auto-discovered (or set `GDRIVE_QUOTA_PROJECT`). `gdrive auth status` reports
+`"src":"oauth"` or `"src":"gcloud_adc"` so you always know which path is live.
+For full Drive (every file + emptytrash), do the OAuth client setup above.
+
 Token is stored at `~/.hermes/google_token.json` (shared with the Hermes
 google-workspace skill) and auto-refreshes. Override with `GDRIVE_TOKEN` /
 `GDRIVE_SECRET` env vars. Output dir for pointers: `~/.hermes/gdrive_output/`
